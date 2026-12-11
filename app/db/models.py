@@ -44,6 +44,7 @@ class User(Base):
 
 class DepartmentBudget(Base):
     __tablename__ = "department_budgets"
+
     __table_args__ = (
         UniqueConstraint("department", "month", name="uq_budget_month"),
         CheckConstraint(
@@ -64,6 +65,7 @@ class DepartmentBudget(Base):
 
 class Claim(Base):
     __tablename__ = "claims"
+
     __table_args__ = (
         CheckConstraint("total_amount > 0", name="ck_claim_total_positive"),
         Index("ix_claim_employee_created", "employee_id", "created_at"),
@@ -75,20 +77,32 @@ class Claim(Base):
         primary_key=True,
         default=lambda: str(uuid4()),
     )
+
     employee_id: Mapped[int] = mapped_column(
         ForeignKey("users.id"),
     )
+
     department: Mapped[str] = mapped_column(String(100))
+
     status: Mapped[str] = mapped_column(
         String(30),
         default="draft",
     )
+
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=current_time,
     )
+
     expenses: Mapped[list["ExpenseLine"]] = relationship(
+        back_populates="claim",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+    receipts: Mapped[list["ClaimReceipt"]] = relationship(
         back_populates="claim",
         cascade="all, delete-orphan",
         lazy="selectin",
@@ -97,33 +111,67 @@ class Claim(Base):
 
 class ExpenseLine(Base):
     __tablename__ = "expense_lines"
+
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_expense_positive"),
-        UniqueConstraint("receipt_hash", name="uq_receipt_hash"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+
     claim_id: Mapped[str] = mapped_column(
         ForeignKey("claims.id", ondelete="CASCADE"),
         index=True,
     )
+
     category: Mapped[str] = mapped_column(String(30))
     description: Mapped[str] = mapped_column(String(200))
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
-    receipt_hash: Mapped[str] = mapped_column(String(64))
+
     claim: Mapped[Claim] = relationship(back_populates="expenses")
+
+
+class ClaimReceipt(Base):
+    __tablename__ = "claim_receipts"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "receipt_hash",
+            name="uq_claim_receipts_receipt_hash",
+        ),
+        Index("ix_claim_receipts_claim_id", "claim_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    claim_id: Mapped[str] = mapped_column(
+        ForeignKey("claims.id", ondelete="CASCADE"),
+    )
+
+    receipt_hash: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+    )
+
+    claim: Mapped[Claim] = relationship(back_populates="receipts")
 
 
 class Payment(Base):
     __tablename__ = "payments"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+
     claim_id: Mapped[str] = mapped_column(
         ForeignKey("claims.id"),
         unique=True,
     )
-    idempotency_key: Mapped[str] = mapped_column(String(100), unique=True)
+
+    idempotency_key: Mapped[str] = mapped_column(
+        String(100),
+        unique=True,
+    )
+
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=current_time,
@@ -136,8 +184,14 @@ class OutboxEvent(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     event_type: Mapped[str] = mapped_column(String(100))
     payload: Mapped[str] = mapped_column(Text)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=current_time,
     )
-    published: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+
+    published: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        index=True,
+    )

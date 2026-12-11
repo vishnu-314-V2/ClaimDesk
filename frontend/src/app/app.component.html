@@ -1,0 +1,145 @@
+<div class="app-shell">
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="ClaimDesk home">
+      <div class="brand-icon" aria-hidden="true">C</div>
+      <div><h1>ClaimDesk</h1><small>Expense management platform</small></div>
+    </a>
+
+    <div class="user-area" *ngIf="isLoggedIn">
+      <span class="role-label">{{ roleLabel() }}</span>
+      <div class="notification-container">
+        <button class="notification-button" type="button" aria-label="Notifications"
+          [attr.aria-expanded]="showNotifications" (click)="toggleNotifications()">
+          <span aria-hidden="true">🔔</span>
+          <span class="notification-badge" *ngIf="notificationService.unreadCount() > 0">{{ notificationService.unreadCount() }}</span>
+        </button>
+        <section class="notification-dropdown" *ngIf="showNotifications" aria-label="Notifications">
+          <div class="notification-heading"><strong>Notifications</strong>
+            <button type="button" class="text-button" (click)="notificationService.markAllRead()">Mark all read</button>
+          </div>
+          <p class="notification-item" *ngFor="let message of notificationService.notifications()">{{ message }}</p>
+          <p class="notification-empty" *ngIf="notificationService.notifications().length === 0">No notifications yet.</p>
+        </section>
+      </div>
+      <span class="connection-indicator" [class.online]="notificationService.connected()" role="status">
+        {{ notificationService.connected() ? 'Live' : 'Offline' }}
+      </span>
+      <button mat-button class="btn btn-outline" type="button" (click)="logout()">Logout</button>
+    </div>
+  </header>
+
+  <main *ngIf="!isLoggedIn" class="auth-layout">
+    <section class="auth-intro">
+      <span class="eyebrow">CLAIM MANAGEMENT</span>
+      <h2>Manage expenses.<br>Approve with confidence.</h2>
+      <p>A centralized platform for employee expense submissions, managerial approvals and finance payments.</p>
+      <div class="feature-list"><div>✓ Secure authentication</div><div>✓ Role-based approvals</div><div>✓ Receipt tracking</div><div>✓ Budget-controlled payments</div></div>
+    </section>
+
+    <section class="auth-card">
+      <div class="tabs">
+        <button type="button" [class.active]="mode === 'login'" (click)="mode = 'login'">Login</button>
+        <button type="button" [class.active]="mode === 'register'" (click)="mode = 'register'">Register</button>
+      </div>
+      <h2>{{ mode === 'login' ? 'Welcome back' : 'Create employee account' }}</h2>
+      <p class="muted">{{ mode === 'login' ? 'Enter your account credentials.' : 'Register as an employee to get started.' }}</p>
+
+      <form *ngIf="mode === 'login'" [formGroup]="loginForm" (ngSubmit)="login()" novalidate>
+        <label for="login-email">Email</label>
+        <input id="login-email" type="email" formControlName="email" autocomplete="username" required>
+        <small class="field-error" *ngIf="loginForm.controls.email.touched && loginForm.controls.email.invalid">Enter a valid email address.</small>
+        <label for="login-password">Password</label>
+        <input id="login-password" type="password" formControlName="password" autocomplete="current-password" required>
+        <button mat-flat-button color="primary" class="btn btn-primary full" type="submit" [disabled]="loading">{{ loading ? 'Please wait...' : 'Sign in' }}</button>
+      </form>
+
+      <form *ngIf="mode === 'register'" [formGroup]="registerForm" (ngSubmit)="register()" novalidate>
+        <label for="register-name">Full name</label><input id="register-name" formControlName="full_name" autocomplete="name" required>
+        <label for="register-email">Email</label><input id="register-email" type="email" formControlName="email" autocomplete="email" required>
+        <label for="register-department">Department</label><input id="register-department" formControlName="department" required>
+        <label for="register-password">Password (minimum 10 characters)</label><input id="register-password" type="password" formControlName="password" autocomplete="new-password" minlength="10" required>
+        <button mat-flat-button color="primary" class="btn btn-primary full" type="submit" [disabled]="loading">{{ loading ? 'Please wait...' : 'Create account' }}</button>
+      </form>
+      <div class="alert error" *ngIf="error" role="alert">{{ error }}</div>
+      <div class="alert success" *ngIf="success" role="status">{{ success }}</div>
+    </section>
+  </main>
+
+  <main *ngIf="isLoggedIn" class="dashboard">
+    <div class="page-heading">
+      <div><span class="eyebrow">OVERVIEW</span><h2>{{ dashboardTitle }}</h2><p class="muted">Track and manage expense claims.</p></div>
+      <button mat-button class="btn btn-outline" type="button" (click)="loadClaims()" [disabled]="loading">Refresh</button>
+    </div>
+
+    <div class="alert error" *ngIf="error" role="alert">{{ error }}</div>
+    <div class="alert success" *ngIf="success" role="status">{{ success }}</div>
+
+    <section class="stats-grid" aria-label="Claim statistics">
+      <article class="stat-card"><span>Total claims</span><strong>{{ claimsCount() }}</strong></article>
+      <article class="stat-card"><span>Total claim value</span><strong>₹{{ totalAmountState() | number:'1.2-2' }}</strong></article>
+      <article class="stat-card"><span>Pending workflow</span><strong>{{ pendingCountState() }}</strong></article>
+      <article class="stat-card"><span>Paid claims</span><strong>{{ paidCountState() }}</strong></article>
+    </section>
+
+    <section class="panel" *ngIf="role === 'employee'">
+      <div class="panel-heading"><div><h3>Create expense claim</h3><p class="muted">Add multiple expense lines and attach the claim receipt.</p></div></div>
+      <form class="claim-form expense-form" [formGroup]="claimsForm" (ngSubmit)="createClaim()" novalidate>
+        <div class="expense-lines" formArrayName="expenses">
+          <div class="expense-line" *ngFor="let expenseGroup of expenses.controls; let i = index" [formGroupName]="i">
+            <div class="line-heading"><strong>Expense {{ i + 1 }}</strong>
+              <button mat-button type="button" class="text-button" (click)="removeExpense(i)" [disabled]="expenses.length === 1">Remove</button>
+            </div>
+            <div><label [for]="'category-' + i">Category</label>
+              <select [id]="'category-' + i" formControlName="category"><option *ngFor="let category of categories" [value]="category.value">{{ category.label }}</option></select>
+            </div>
+            <div><label [for]="'description-' + i">Description</label><input [id]="'description-' + i" formControlName="description" maxlength="250" placeholder="Describe the expense"></div>
+            <div><label [for]="'amount-' + i">Amount (₹)</label><input [id]="'amount-' + i" type="number" formControlName="amount" min="0.01" step="0.01"></div>
+          </div>
+        </div>
+        <div class="expense-controls">
+          <button mat-stroked-button type="button" class="btn btn-outline" (click)="addExpense()">+ Add expense line</button>
+          <div class="draft-total"><span>Claim total</span><strong>₹{{ draftTotal | number:'1.2-2' }}</strong></div>
+        </div>
+        <div class="receipt-field">
+          <label for="receipt-file">Claim receipt (PDF/JPEG/PNG, max 5 MB)</label>
+          <input id="receipt-file" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" (change)="onFileSelected($event)" required>
+          <small class="muted" *ngIf="selectedReceipt">Selected: {{ selectedReceipt.name }}</small>
+        </div>
+        <div class="upload-progress" *ngIf="isUploading" aria-live="polite">
+          <span>Uploading receipt: {{ uploadProgress }}%</span>
+          <mat-progress-bar mode="determinate" [value]="uploadProgress"></mat-progress-bar>
+        </div>
+        <button mat-flat-button color="primary" class="btn btn-primary" type="submit" [disabled]="loading || isUploading">{{ isUploading ? 'Uploading...' : loading ? 'Processing...' : 'Create claim' }}</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading"><div><h3>Claims</h3><p class="muted">Review claims and take available actions.</p></div><span class="count">{{ claims.length }} records</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Claim ID</th><th scope="col">Employee ID</th><th scope="col">Department</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+          <tbody>
+            <tr *ngFor="let claim of claims">
+              <td class="claim-id">{{ claim.id | slice:0:8 }}...</td><td>{{ claim.employee_id }}</td><td>{{ claim.department }}</td>
+              <td class="amount">₹{{ claim.total_amount | number:'1.2-2' }}</td>
+              <td><span class="status" [ngClass]="statusClass(claim.status)">{{ claim.status.replace('_', ' ') }}</span></td>
+              <td><div class="actions">
+                <button mat-button *ngIf="canSubmit(claim)" class="btn btn-primary btn-small" type="button" (click)="performAction(claim, 'submit')">Submit</button>
+                <ng-container *ngIf="canEditWorkflow(claim)">
+                  <button mat-button class="btn btn-primary btn-small" type="button" (click)="performAction(claim, 'approve')">Approve</button>
+                  <button mat-button class="btn btn-warning btn-small" type="button" (click)="performAction(claim, 'return')">Return</button>
+                  <button mat-button class="btn btn-danger btn-small" type="button" (click)="performAction(claim, 'reject')">Reject</button>
+                </ng-container>
+                <button mat-button *ngIf="canFinanceApprove(claim)" class="btn btn-primary btn-small" type="button" (click)="performAction(claim, 'finance-approve')">Finance approve</button>
+                <button mat-button *ngIf="canPay(claim)" class="btn btn-primary btn-small" type="button" (click)="performAction(claim, 'pay')">Pay</button>
+                <span class="muted" *ngIf="!canSubmit(claim) && !canEditWorkflow(claim) && !canFinanceApprove(claim) && !canPay(claim)">—</span>
+              </div></td>
+            </tr>
+            <tr *ngIf="claims.length === 0"><td colspan="6" class="empty">No claims found.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <p class="footer-note">ClaimDesk · Secure expense workflow · PostgreSQL</p>
+  </main>
+</div>

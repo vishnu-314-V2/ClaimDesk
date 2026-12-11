@@ -24,9 +24,22 @@ class TokenOut(BaseModel):
 
 class ExpenseIn(BaseModel):
     category: str
-    description: str = Field(min_length=3, max_length=200)
-    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
-    receipt_hash: str = Field(min_length=8, max_length=64)
+
+    description: str = Field(
+        min_length=3,
+        max_length=200,
+    )
+
+    amount: Decimal = Field(
+        gt=0,
+        max_digits=12,
+        decimal_places=2,
+    )
+
+    receipt_hash: str = Field(
+        min_length=8,
+        max_length=64,
+    )
 
 
 class ClaimCreate(BaseModel):

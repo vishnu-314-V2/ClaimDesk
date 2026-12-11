@@ -1,0 +1,22 @@
+{
+  "/auth": {
+    "target": "http://api:8000",
+    "secure": false,
+    "changeOrigin": true
+  },
+  "/claims": {
+    "target": "http://api:8000",
+    "secure": false,
+    "changeOrigin": true
+  },
+  "/notifications": {
+    "target": "http://api:8000",
+    "secure": false,
+    "changeOrigin": true
+  },
+  "/health": {
+    "target": "http://api:8000",
+    "secure": false,
+    "changeOrigin": true
+  }
+}

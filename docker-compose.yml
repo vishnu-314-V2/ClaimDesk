@@ -19,7 +19,8 @@ services:
     build: .
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://claimdesk:claimdesk@db:5432/claimdesk
+      DATABASE_URL: postgresql+asyncpg://claimdesk_app:claimdesk_app_dev@db:5432/claimdesk
+      ADMIN_DATABASE_URL: postgresql+asyncpg://claimdesk:claimdesk@db:5432/claimdesk
     ports:
       - "8000:8000"
     volumes:
@@ -27,7 +28,16 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    command: >
+      sh -c 'DATABASE_URL="$$ADMIN_DATABASE_URL" alembic upgrade head &&
+      uvicorn app.main:app --host 0.0.0.0 --port 8000'
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "4200:4200"
+    depends_on:
+      - api
 
 volumes:
   postgres_data:

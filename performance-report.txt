@@ -1,0 +1,63 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261210155918
+Username: Vishnu\vishnuvardan
+RunAs User: Vishnu\vishnuvardan
+Configuration Name: 
+Machine: VISHNU (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -noexit -command try { . "c:\Users\vishnuvardan\AppData\Local\Programs\Microsoft VS Code\resources\app\out\vs\workbench\contrib\terminal\common\scripts\shellIntegration.ps1" } catch {}
+Process ID: 22532
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+Transcript started, output file is performance-report.txt
+
+===== 1. DATABASE ROLE =====
+
+
+===== 2. RLS ISOLATION =====
+
+
+===== 3. SEED 200K CLAIMS =====
+
+
+===== 4. ANALYZE TABLE =====
+
+
+===== 5. EXPLAIN ANALYZE =====
+
+
+===== 6. API HEALTH =====
+
+
+===== 7. BACKEND TESTS =====
+C:\Users\vishnuvardan\AppData\Local\Packages\PythonSoftware
+Foundation.Python.3.13_qbz5n2kfra8p0\LocalCache\local-packa
+ges\Python313\site-packages\pytest_asyncio\plugin.py:299: P
+ytestDeprecationWarning: The configuration option "asyncio_
+default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default
+ to the "fixture" caching scope. Future versions of pytest-
+asyncio will default the loop scope for asynchronous fixtur
+es to "function" scope. Set the default fixture loop scope
+explicitly in order to avoid unexpected behavior in the fut
+ure. Valid fixture loop scopes are: "function", "class", "m
+odule", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_L
+OOP_SCOPE_UNSET))
+............................                        [100%]
+28 passed in 3.14s
+
+===== 8. RUFF =====
+All checks passed!
+**********************
+Windows PowerShell transcript end
+End time: 20261210155948
+**********************

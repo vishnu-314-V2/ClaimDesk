@@ -2,12 +2,10 @@
 
 import hashlib
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     Header,
@@ -16,24 +14,56 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import current_user
 from app.core.config import settings
-from app.core.security import create_token, hash_password, verify_password
-from app.db.models import Claim, ExpenseLine, User
+from app.core.security import (
+    create_token,
+    hash_password,
+    verify_password,
+)
+from app.db.models import Claim, User
 from app.db.session import get_db
-from app.schemas import ClaimCreate, ClaimOut, LoginIn, RegisterIn, TokenOut
+from app.schemas import (
+    ClaimCreate,
+    ClaimOut,
+    LoginIn,
+    RegisterIn,
+    TokenOut,
+)
 from app.services.claims import (
-    LIMITS,
     create_claim,
     finance_approve,
     pay,
+    replace_claim_expenses,
     transition,
 )
-from app.services.notifications import background_notification, hub
+from app.services.notifications import hub
+
 
 router = APIRouter()
+
+
+def is_duplicate_receipt_error(error: IntegrityError) -> bool:
+    """Identify a violation of the global receipt-hash constraint."""
+
+    current = error.orig
+
+    while current is not None:
+        if (
+            getattr(current, "constraint_name", None)
+            == "uq_claim_receipts_receipt_hash"
+        ):
+            return True
+
+        current = (
+            getattr(current, "__cause__", None)
+            or getattr(current, "__context__", None)
+        )
+
+    return False
 
 
 @router.post("/auth/register", status_code=201)
@@ -42,6 +72,7 @@ async def register(
     db: AsyncSession = Depends(get_db),
 ):
     """Create a new employee account."""
+
     email = data.email.lower()
 
     existing_user = await db.scalar(
@@ -63,6 +94,7 @@ async def register(
     )
 
     db.add(user)
+
     await db.commit()
     await db.refresh(user)
 
@@ -79,6 +111,7 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ):
     """Authenticate user with temporary account lockout."""
+
     email = data.email.lower()
 
     user = await db.scalar(
@@ -93,14 +126,11 @@ async def login(
 
     now = datetime.now(UTC)
 
-    # Check whether the account is locked.
     if user.locked_until is not None:
         locked_until = user.locked_until
 
         if locked_until.tzinfo is None:
-            locked_until = locked_until.replace(
-                tzinfo=UTC
-            )
+            locked_until = locked_until.replace(tzinfo=UTC)
 
         if locked_until > now:
             raise HTTPException(
@@ -108,11 +138,9 @@ async def login(
                 detail="Account temporarily locked. Try again later.",
             )
 
-        # Lock period expired.
         user.failed_logins = 0
         user.locked_until = None
 
-    # Verify password.
     if not verify_password(
         data.password,
         user.password_hash,
@@ -120,7 +148,9 @@ async def login(
         user.failed_logins += 1
 
         if user.failed_logins >= 5:
-            user.locked_until = now + timedelta(minutes=15)
+            user.locked_until = (
+                now + timedelta(minutes=15)
+            )
 
         await db.commit()
 
@@ -129,15 +159,19 @@ async def login(
             detail="Invalid credentials",
         )
 
-    # Successful login: reset failed attempts.
     user.failed_logins = 0
     user.locked_until = None
 
     await db.commit()
 
-    token = create_token(user.id, user.role)
+    token = create_token(
+        user.id,
+        user.role,
+    )
 
-    return TokenOut(access_token=token)
+    return TokenOut(
+        access_token=token,
+    )
 
 
 @router.post(
@@ -151,16 +185,33 @@ async def create(
     user: User = Depends(current_user),
 ):
     """Create a claim for the logged-in employee."""
+
     try:
-        claim = await create_claim(db, user, data)
+        claim = await create_claim(
+            db,
+            user,
+            data,
+        )
 
         await db.commit()
         await db.refresh(claim)
 
         return claim
 
+    except IntegrityError as error:
+        await db.rollback()
+
+        if is_duplicate_receipt_error(error):
+            raise HTTPException(
+                status_code=409,
+                detail="This receipt is already attached to another claim",
+            ) from error
+
+        raise
+
     except ValueError as error:
         await db.rollback()
+
         raise HTTPException(
             status_code=400,
             detail=str(error),
@@ -178,6 +229,7 @@ async def list_claims(
     user: User = Depends(current_user),
 ):
     """List claims. Employees only see their own claims."""
+
     safe_limit = max(1, min(limit, 100))
     safe_offset = max(0, offset)
 
@@ -190,7 +242,11 @@ async def list_claims(
             Claim.employee_id == user.id
         )
 
-    query = query.limit(safe_limit).offset(safe_offset)
+    query = (
+        query
+        .limit(safe_limit)
+        .offset(safe_offset)
+    )
 
     result = await db.scalars(query)
 
@@ -207,7 +263,11 @@ async def get_claim(
     user: User = Depends(current_user),
 ):
     """Get one claim, checking employee ownership."""
-    claim = await db.get(Claim, claim_id)
+
+    claim = await db.get(
+        Claim,
+        claim_id,
+    )
 
     if claim is None:
         raise HTTPException(
@@ -238,7 +298,11 @@ async def edit_claim(
     user: User = Depends(current_user),
 ):
     """Replace expense lines while a claim is draft or returned."""
-    claim = await db.get(Claim, claim_id)
+
+    claim = await db.get(
+        Claim,
+        claim_id,
+    )
 
     if claim is None:
         raise HTTPException(
@@ -258,38 +322,31 @@ async def edit_claim(
         )
 
     try:
-        total = Decimal("0.00")
-        new_expenses = []
-
-        for expense_data in data.expenses:
-            category = expense_data.category
-            amount = expense_data.amount
-
-            if category not in LIMITS:
-                raise ValueError("Unknown expense category")
-
-            if amount > LIMITS[category]:
-                raise ValueError(
-                    f"{category} limit exceeded"
-                )
-
-            total += amount
-
-            new_expenses.append(
-                ExpenseLine(**expense_data.model_dump())
-            )
-
-        claim.expenses.clear()
-        claim.expenses.extend(new_expenses)
-        claim.total_amount = total
+        await replace_claim_expenses(
+            db,
+            claim,
+            data,
+        )
 
         await db.commit()
         await db.refresh(claim)
 
         return claim
 
+    except IntegrityError as error:
+        await db.rollback()
+
+        if is_duplicate_receipt_error(error):
+            raise HTTPException(
+                status_code=409,
+                detail="This receipt is already attached to another claim",
+            ) from error
+
+        raise
+
     except ValueError as error:
         await db.rollback()
+
         raise HTTPException(
             status_code=400,
             detail=str(error),
@@ -303,8 +360,12 @@ async def upload_receipt(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    """Validate and save a receipt using its SHA-256 hash as its filename."""
-    claim = await db.get(Claim, claim_id)
+    """Validate and save a receipt using its SHA-256 hash as filename."""
+
+    claim = await db.get(
+        Claim,
+        claim_id,
+    )
 
     if claim is None:
         raise HTTPException(
@@ -343,15 +404,28 @@ async def upload_receipt(
             detail="File too large",
         )
 
-    file_hash = hashlib.sha256(file_data).hexdigest()
+    if not file_data:
+        raise HTTPException(
+            status_code=400,
+            detail="Empty receipt file",
+        )
 
-    upload_folder = Path(settings.UPLOAD_DIR)
+    file_hash = hashlib.sha256(
+        file_data
+    ).hexdigest()
+
+    upload_folder = Path(
+        settings.UPLOAD_DIR
+    )
+
     upload_folder.mkdir(
         parents=True,
         exist_ok=True,
     )
 
-    (upload_folder / file_hash).write_bytes(file_data)
+    (upload_folder / file_hash).write_bytes(
+        file_data
+    )
 
     return {
         "sha256": file_hash,
@@ -367,7 +441,6 @@ async def upload_receipt(
 async def claim_action(
     claim_id: str,
     action: str,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(current_user),
     idempotency_key: str | None = Header(
@@ -376,7 +449,11 @@ async def claim_action(
     ),
 ):
     """Run a claim workflow action after checking the user's role."""
-    claim = await db.get(Claim, claim_id)
+
+    claim = await db.get(
+        Claim,
+        claim_id,
+    )
 
     if claim is None:
         raise HTTPException(
@@ -395,16 +472,28 @@ async def claim_action(
                     detail="Employee can submit own claim",
                 )
 
-            await transition(db, claim, action)
+            await transition(
+                db,
+                claim,
+                action,
+            )
 
-        elif action in ("approve", "return", "reject"):
+        elif action in (
+            "approve",
+            "return",
+            "reject",
+        ):
             if user.role != "manager":
                 raise HTTPException(
                     status_code=403,
                     detail="Manager role required",
                 )
 
-            await transition(db, claim, action)
+            await transition(
+                db,
+                claim,
+                action,
+            )
 
         elif action == "finance-approve":
             if user.role != "finance":
@@ -413,7 +502,10 @@ async def claim_action(
                     detail="Finance role required",
                 )
 
-            await finance_approve(db, claim)
+            await finance_approve(
+                db,
+                claim,
+            )
 
         elif action == "pay":
             if not idempotency_key:
@@ -438,17 +530,11 @@ async def claim_action(
         await db.commit()
         await db.refresh(claim)
 
-        background_tasks.add_task(
-            background_notification,
-            str(claim.id),
-            str(claim.employee_id),
-            str(claim.status),
-        )
-
         return claim
 
     except PermissionError as error:
         await db.rollback()
+
         raise HTTPException(
             status_code=403,
             detail=str(error),
@@ -456,6 +542,7 @@ async def claim_action(
 
     except ValueError as error:
         await db.rollback()
+
         raise HTTPException(
             status_code=400,
             detail=str(error),
@@ -466,10 +553,12 @@ async def claim_action(
 async def notifications(
     user: User = Depends(current_user),
 ):
-    """Stream notifications for the logged-in user using Server-Sent Events."""
+    """Stream notifications for the logged-in user using SSE."""
 
     async def event_stream():
-        async for message in hub.subscribe(str(user.id)):
+        async for message in hub.subscribe(
+            str(user.id)
+        ):
             yield f"data: {message}\n\n"
 
     return StreamingResponse(
